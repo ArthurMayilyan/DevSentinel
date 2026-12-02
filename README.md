@@ -899,9 +899,11 @@ application enforces, what it does not, and what was measured.
   whose resolved target leaves the root, including through symlinks or
   Windows junctions, are refused. `list_files` and `search_in_files` never
   descend into linked directories and skip file links that point outside
-  the root. `read_file` only reads regular files no larger than
-  `review.max_file_size_bytes` (200000 by default). Comparisons are
-  case-insensitive on Windows.
+  the root. Files with more than one hard link are refused by all three
+  tools, because resolving a path does not reveal where a hard link's other
+  names are, so its data may live outside the root. `read_file` only reads
+  regular files no larger than `review.max_file_size_bytes` (200000 by
+  default). Comparisons are case-insensitive on Windows.
 - **An explicit root.** `run_agent`, `run_agent_mode` and `run_mcp_server`
   accept `--project-root`. The agent CLIs fall back to `--path`, then the
   launch directory; the MCP server falls back to its launch directory. The
