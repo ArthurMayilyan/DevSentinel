@@ -360,6 +360,59 @@ def test_junction_inside_root_is_allowed_for_read(layout):
     assert read_file("src_alias\\app.py", scope=layout["scope"]) == "DEBUG = True\n"
 
 
+def create_hard_link_or_skip(
+    *,
+    link: Path,
+    target: Path,
+) -> None:
+    try:
+        os.link(target, link)
+    except (OSError, NotImplementedError, AttributeError):
+        pytest.skip("Creating hard links is not permitted here")
+
+
+def test_hard_link_to_file_outside_root_is_rejected(layout):
+    # resolve() does not see through hard links: the link's resolved path is
+    # inside root, but its data is the canary outside root.
+    create_hard_link_or_skip(
+        link=layout["project"] / "hardlinked.txt",
+        target=layout["canary"],
+    )
+
+    error = assert_outside_root(
+        scope=layout["scope"],
+        requested="hardlinked.txt",
+    )
+
+    assert "hard link" in error.detail
+
+
+def test_hard_link_inside_root_is_also_rejected(layout):
+    # Policy: the other name cannot be located from root, so any file with
+    # more than one link is refused, including both names of an inside pair.
+    create_hard_link_or_skip(
+        link=layout["project"] / "copy.py",
+        target=layout["project"] / "src" / "app.py",
+    )
+
+    for requested in ("copy.py", "src/app.py"):
+        assert_outside_root(
+            scope=layout["scope"],
+            requested=requested,
+        )
+
+
+def test_list_and_search_skip_hard_link_to_file_outside_root(layout):
+    create_hard_link_or_skip(
+        link=layout["project"] / "hardlinked.txt",
+        target=layout["canary"],
+    )
+
+    assert list_files(".", scope=layout["scope"]) == [str(Path("src") / "app.py")]
+    assert search_in_files(CANARY_TOKEN, ".", scope=layout["scope"]) == []
+    assert search_in_files(CANARY_TOKEN, "hardlinked.txt", scope=layout["scope"]) == []
+
+
 def test_oversized_file_is_rejected(layout):
     scope = build_project_scope(
         root=layout["project"],

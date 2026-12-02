@@ -278,6 +278,19 @@ def resolve_within_root(
     return resolved
 
 
+def has_other_hard_links(
+    info: os.stat_result,
+) -> bool:
+    """True when a regular file has more than one directory entry.
+
+    resolve() follows symlinks and junctions but not hard links: a hard link
+    placed inside root shares its data with a name that may be outside root,
+    and nothing visible from root says where that other name is. Such files
+    are refused, even when every link happens to be inside root.
+    """
+    return info.st_nlink > 1
+
+
 def require_project_scope(
     *,
     scope: ProjectScope | None,
@@ -309,17 +322,28 @@ def resolve_file_for_read(
         base_dir=active_scope.base_dir,
     )
 
-    if not resolved.exists():
-        raise FileNotFoundError(f"File does not exist: {requested}")
+    try:
+        info = resolved.stat()
+    except OSError:
+        raise FileNotFoundError(f"File does not exist: {requested}") from None
 
-    if not resolved.is_file():
+    if not stat.S_ISREG(info.st_mode):
         raise ToolPathRejectedError(
             code=PATH_REJECTION_NOT_REGULAR_FILE,
             requested_path=requested,
             detail="Path is not a regular file.",
         )
 
-    if resolved.stat().st_size > active_scope.max_file_size_bytes:
+    if has_other_hard_links(info):
+        raise reject_outside_root(
+            requested=requested,
+            detail=(
+                "File has more than one hard link, so its data may live "
+                "outside the project root."
+            ),
+        )
+
+    if info.st_size > active_scope.max_file_size_bytes:
         raise ToolPathRejectedError(
             code=PATH_REJECTION_FILE_TOO_LARGE,
             requested_path=requested,
@@ -396,7 +420,15 @@ def is_regular_file_within_root(
     except (OSError, RuntimeError):
         return False
 
-    return resolved.is_relative_to(root) and resolved.is_file()
+    if not resolved.is_relative_to(root):
+        return False
+
+    try:
+        info = resolved.stat()
+    except OSError:
+        return False
+
+    return stat.S_ISREG(info.st_mode) and not has_other_hard_links(info)
 
 
 def iter_files_within_root(
